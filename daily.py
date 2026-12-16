@@ -11,7 +11,14 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
 def post_json(url, payload, headers=None, timeout=30):
     data = json.dumps(payload).encode()
-    req = urllib.request.Request(url, data=data, headers=headers or {"Content-Type": "application/json"})
+    base_headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    }
+    if headers:
+        base_headers.update(headers)
+    req = urllib.request.Request(url, data=data, headers=base_headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
 
@@ -37,25 +44,40 @@ def fetch_daily():
       }
     }
     """
-    data = post_json(
-        "https://leetcode.com/graphql",
-        {"query": query, "operationName": "questionOfToday"},
-        headers={"Content-Type": "application/json", "Referer": "https://leetcode.com"},
-    )
-    q = data["data"]["activeDailyCodingChallengeQuestion"]
-    question = q["question"]
-    content = re.sub(r"<[^>]+>", " ", question.get("content") or "")
-    content = content.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-    content = re.sub(r"\s+", " ", content).strip()
-    snippets = question.get("codeSnippets") or []
-    java = next((s["code"] for s in snippets if s.get("langSlug") == "java"), "class Solution {\n}\n")
-    return {
-        "title": question["title"],
-        "difficulty": question["difficulty"],
-        "link": "https://leetcode.com" + q["link"],
-        "content": content,
-        "javaStub": java,
-    }
+    try:
+        data = post_json(
+            "https://leetcode.com/graphql",
+            {"query": query, "operationName": "questionOfToday"},
+            headers={"Referer": "https://leetcode.com", "Origin": "https://leetcode.com"},
+        )
+        q = data["data"]["activeDailyCodingChallengeQuestion"]
+        question = q["question"]
+        content = re.sub(r"<[^>]+>", " ", question.get("content") or "")
+        content = content.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        content = re.sub(r"\s+", " ", content).strip()
+        snippets = question.get("codeSnippets") or []
+        java = next((s["code"] for s in snippets if s.get("langSlug") == "java"), "class Solution {\n}\n")
+        return {
+            "title": question["title"],
+            "difficulty": question["difficulty"],
+            "link": "https://leetcode.com" + q["link"],
+            "content": content,
+            "javaStub": java,
+        }
+    except Exception as e:
+        # Fallback for environments where leetcode.com blocks requests
+        data = get_json("https://alfa-leetcode-api.onrender.com/daily")
+        content = re.sub(r"<[^>]+>", " ", data.get("question") or "")
+        content = content.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        content = re.sub(r"\s+", " ", content).strip()
+        link = data.get("questionLink") or f"https://leetcode.com/problems/{data.get('titleSlug','')}/"
+        return {
+            "title": data.get("questionTitle", "Daily Question"),
+            "difficulty": data.get("difficulty", ""),
+            "link": link,
+            "content": content,
+            "javaStub": "class Solution {\n    // complete using the problem signature from LeetCode\n}\n",
+        }
 
 
 def generate_solution(problem):
